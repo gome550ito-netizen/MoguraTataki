@@ -21,7 +21,9 @@ struct ContentView: View {
             }
             
         case .game:
-            GameView()
+            GameView {
+                gameState = .title
+            }
 
         case .result:
             Text("結果画面")
@@ -50,7 +52,10 @@ struct TitleView: View {
 
 struct GameView: View {
 
+    let onGameFinished: () -> Void
+
     @State private var score = 0
+    @State private var remainingTime = 60
 
     @State private var moleX: CGFloat = 100
     @State private var moleY: CGFloat = 100
@@ -67,6 +72,9 @@ struct GameView: View {
                 .font(.largeTitle)
 
             Text("スコア: \(score)")
+                .font(.title)
+
+            Text("残り時間: \(remainingTime)秒")
                 .font(.title)
 
             GeometryReader { geometry in
@@ -93,8 +101,26 @@ struct GameView: View {
             .background(Color.green.opacity(0.2))
         }
         .onAppear {
+            remainingTime = 60
             prepareHitSound()
         }
+        .task {
+            await startCountdown()
+        }
+    }
+
+    private func startCountdown() async {
+        while remainingTime > 0 {
+            do {
+                try await Task.sleep(for: .seconds(1))
+            } catch {
+                return
+            }
+
+            remainingTime -= 1
+        }
+
+        onGameFinished()
     }
 
     private func moveMole(in size: CGSize) {
