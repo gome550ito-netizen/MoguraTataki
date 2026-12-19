@@ -60,7 +60,9 @@ struct GameView: View {
     @State private var moleX: CGFloat = 100
     @State private var moleY: CGFloat = 100
 
-    @State private var audioPlayer: AVAudioPlayer?
+    @State private var audioEngine: AVAudioEngine?
+    @State private var audioPlayerNode: AVAudioPlayerNode?
+    @State private var audioFile: AVAudioFile?
     
     private let moleSize: CGFloat = 80
 
@@ -142,9 +144,27 @@ struct GameView: View {
         }
 
         do {
-            audioPlayer = try AVAudioPlayer(data: asset.data)
+            let fileURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("e_hit.wav")
 
-            audioPlayer?.prepareToPlay()
+            try asset.data.write(to: fileURL)
+
+            let file = try AVAudioFile(forReading: fileURL)
+            let engine = AVAudioEngine()
+            let playerNode = AVAudioPlayerNode()
+
+            engine.attach(playerNode)
+            engine.connect(
+                playerNode,
+                to: engine.mainMixerNode,
+                format: file.processingFormat
+            )
+
+            try engine.start()
+
+            audioFile = file
+            audioEngine = engine
+            audioPlayerNode = playerNode
 
             print("効果音の準備完了")
 
@@ -155,14 +175,18 @@ struct GameView: View {
 
     private func playHitSound() {
 
-        guard let audioPlayer = audioPlayer else {
+        guard let audioPlayerNode, let audioFile else {
             print("音声プレイヤーが初期化されていません")
             return
         }
 
-        audioPlayer.currentTime = 0
-
-        audioPlayer.play()
+        audioPlayerNode.stop()
+        audioPlayerNode.scheduleFile(
+            audioFile,
+            at: nil,
+            completionHandler: nil
+        )
+        audioPlayerNode.play()
     }
 }
 
