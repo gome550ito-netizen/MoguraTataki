@@ -10,29 +10,36 @@ enum GameState {
 struct ContentView: View {
 
     @State private var gameState: GameState = .title
+    @State private var finalScore = 0
+    @State private var highScore = 0
 
     var body: some View {
 
         switch gameState {
 
         case .title:
-            TitleView {
+            TitleView(highScore: highScore) {
                 gameState = .game
             }
             
         case .game:
-            GameView {
-                gameState = .title
+            GameView(highScore: highScore) { score in
+                finalScore = score
+                gameState = .result
             }
 
         case .result:
-            Text("結果画面")
+            ResultView(score: finalScore, highScore: highScore) {
+                highScore = max(highScore, finalScore)
+                gameState = .title
+            }
         }
     }
 }
 
 struct TitleView: View {
 
+    let highScore: Int
     let onStart: () -> Void
 
     var body: some View {
@@ -42,17 +49,53 @@ struct TitleView: View {
             Text("モグラ叩き")
                 .font(.largeTitle)
 
-            Button("開始") {
-                onStart()
-            }
-            .buttonStyle(.borderedProminent)
+            Text("ハイスコア: \(highScore)")
+                .font(.title)
+                .foregroundStyle(.blue)
+
+            Text("タップ")
+                .font(.title)
+                .foregroundStyle(.red)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onStart()
+        }
+    }
+}
+
+struct ResultView: View {
+
+    let score: Int
+    let highScore: Int
+    let onReturnToTitle: () -> Void
+
+    var body: some View {
+        VStack(spacing: 30) {
+            Text("ハイスコア: \(highScore)")
+                .font(.title)
+                .foregroundStyle(.blue)
+
+            Text("スコア: \(score)")
+                .font(.system(size: 48, weight: .bold))
+
+            Text("タップ")
+                .font(.title)
+                .foregroundStyle(.red)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onReturnToTitle()
         }
     }
 }
 
 struct GameView: View {
 
-    let onGameFinished: () -> Void
+    let highScore: Int
+    let onGameFinished: (Int) -> Void
 
     @State private var score = 0
     @State private var remainingTime = 60
@@ -71,14 +114,23 @@ struct GameView: View {
 
         VStack(spacing: 30) {
 
-            Text("ゲーム中")
-                .font(.largeTitle)
+            VStack(spacing: 8) {
+                Text("ハイスコア: \(highScore)")
+                    .font(.title)
+                    .foregroundStyle(.blue)
 
-            Text("スコア: \(score)")
-                .font(.title)
+                Text("スコア: \(score)")
+                    .font(.title)
+            }
 
-            Text("残り時間: \(remainingTime)秒")
-                .font(.title)
+            VStack(spacing: 8) {
+                Text("残り時間: \(remainingTime)秒")
+                    .font(.title)
+
+                Text("モグラをタップ！")
+                    .font(.title)
+                    .foregroundStyle(.red)
+            }
 
             GeometryReader { geometry in
 
@@ -114,6 +166,7 @@ struct GameView: View {
             .background(Color.green.opacity(0.2))
         }
         .onAppear {
+            score = 0
             remainingTime = 60
             isMoleVisible = false
             prepareHitSound()
@@ -134,7 +187,7 @@ struct GameView: View {
             remainingTime -= 1
         }
 
-        onGameFinished()
+        onGameFinished(score)
     }
 
     private func startMoleLoop(in size: CGSize) async {
