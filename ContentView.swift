@@ -15,11 +15,11 @@ enum BackgroundMusicTrack: String {
     var loopSilenceDuration: TimeInterval {
         switch self {
         case .title:
-            return 0.11
+            return GameParameters.titleBgmSilenceDuration
         case .game:
-            return 0.024
+            return GameParameters.gameBgmSilenceDuration
         case .result:
-            return 0.0
+            return GameParameters.resultBgmSilenceDuration
         }
     }
 }
@@ -33,7 +33,7 @@ final class BackgroundMusicPlayer {
     private var currentTrack: BackgroundMusicTrack?
 
     init() {
-        audioEngine.mainMixerNode.outputVolume = 0.5
+        audioEngine.mainMixerNode.outputVolume = GameParameters.bgmVolume
         audioEngine.attach(playerNode)
         audioEngine.connect(
             playerNode,
@@ -217,14 +217,16 @@ struct ContentView: View {
             }
             
         case .game:
-            GameView(highScore: highScore) { score in
+            GameView(
+                highScore: highScore,
+                onGameStarted: {
+                    backgroundMusic.play(.game)
+                }
+            ) { score in
                 finalScore = score
                 backgroundMusic.stop()
                 backgroundMusic.play(.result)
                 gameState = .result
-            }
-            .onAppear {
-                backgroundMusic.play(.game)
             }
 
         case .result:
@@ -298,10 +300,11 @@ struct ResultView: View {
 struct GameView: View {
 
     let highScore: Int
+    let onGameStarted: () -> Void
     let onGameFinished: (Int) -> Void
 
     @State private var score = 0
-    @State private var remainingTime = 60
+    @State private var remainingTime = GameParameters.gameDuration
 
     @State private var moleX: CGFloat = 100
     @State private var moleY: CGFloat = 100
@@ -357,9 +360,7 @@ struct GameView: View {
 
                                 playHitSound()
 
-                                withAnimation(.easeOut(duration: 0.15)) {
-                                    isMoleVisible = false
-                                }
+                                isMoleVisible = false
                             }
                     }
                 }
@@ -371,7 +372,7 @@ struct GameView: View {
         }
         .onAppear {
             score = 0
-            remainingTime = 60
+            remainingTime = GameParameters.gameDuration
             isMoleVisible = false
             prepareHitSound()
         }
@@ -381,6 +382,8 @@ struct GameView: View {
     }
 
     private func startCountdown() async {
+        onGameStarted()
+
         while remainingTime > 0 {
             do {
                 try await Task.sleep(for: .seconds(1))
@@ -454,7 +457,7 @@ struct GameView: View {
             let engine = AVAudioEngine()
             let playerNode = AVAudioPlayerNode()
             let gainUnit = AVAudioUnitEQ(numberOfBands: 1)
-            gainUnit.globalGain = 6.0
+            gainUnit.globalGain = GameParameters.effectSoundGain
 
             engine.attach(playerNode)
             engine.attach(gainUnit)
