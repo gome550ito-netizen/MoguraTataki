@@ -7,11 +7,201 @@ enum GameState {
     case result
 }
 
+enum BackgroundMusicTrack: String {
+    case title = "Renkan_Title_trimmed"
+    case game = "Renkan_Game_trimmed"
+    case result = "Renkan_Result"
+
+    var loopSilenceDuration: TimeInterval {
+        switch self {
+        case .title:
+            return 0.11
+        case .game:
+            return 0.024
+        case .result:
+            return 0.0
+        }
+    }
+}
+
+@MainActor
+final class BackgroundMusicPlayer {
+
+    private let audioEngine = AVAudioEngine()
+    private let playerNode = AVAudioPlayerNode()
+    private var audioBuffers: [BackgroundMusicTrack: AVAudioPCMBuffer] = [:]
+    private var currentTrack: BackgroundMusicTrack?
+
+    init() {
+        audioEngine.mainMixerNode.outputVolume = 0.5
+        audioEngine.attach(playerNode)
+        audioEngine.connect(
+            playerNode,
+            to: audioEngine.mainMixerNode,
+            format: nil
+        )
+    }
+
+    func play(_ track: BackgroundMusicTrack) {
+        if currentTrack == track && playerNode.isPlaying {
+            return
+        }
+
+        guard let buffer = loadBuffer(for: track) else {
+            return
+        }
+
+        let playbackBuffer: AVAudioPCMBuffer
+        if track == .title || track == .game {
+            guard let loopBuffer = makeLoopBuffer(
+                from: buffer,
+                silenceDuration: track.loopSilenceDuration
+            ) else {
+                return
+            }
+            playbackBuffer = loopBuffer
+        } else {
+            playbackBuffer = buffer
+        }
+
+        stop()
+        currentTrack = track
+
+        do {
+            if !audioEngine.isRunning {
+                try audioEngine.start()
+            }
+        } catch {
+            print("BGMの準備に失敗: \(error)")
+            return
+        }
+
+        let options: AVAudioPlayerNodeBufferOptions = track == .result ? [] : [.loops]
+
+        playerNode.scheduleBuffer(
+            playbackBuffer,
+            at: nil,
+            options: options
+        ) { [weak self] in
+            guard track == .result else {
+                return
+            }
+
+            Task { @MainActor in
+                guard let self, self.currentTrack == .result else {
+                    return
+                }
+
+                self.play(.title)
+            }
+        }
+
+        playerNode.play()
+    }
+
+    func stop() {
+        playerNode.stop()
+        currentTrack = nil
+    }
+
+    private func makeLoopBuffer(
+        from sourceBuffer: AVAudioPCMBuffer,
+        silenceDuration: TimeInterval
+    ) -> AVAudioPCMBuffer? {
+        let sampleRate = sourceBuffer.format.sampleRate
+        let gapFrameCount = AVAudioFrameCount(
+            (silenceDuration * sampleRate).rounded()
+        )
+        let totalFrameCount = sourceBuffer.frameLength + gapFrameCount
+
+        guard let loopBuffer = AVAudioPCMBuffer(
+            pcmFormat: sourceBuffer.format,
+            frameCapacity: totalFrameCount
+        ) else {
+            return nil
+        }
+
+        loopBuffer.frameLength = totalFrameCount
+
+        let sourceList = UnsafeMutableAudioBufferListPointer(
+            sourceBuffer.mutableAudioBufferList
+        )
+        let loopList = UnsafeMutableAudioBufferListPointer(
+            loopBuffer.mutableAudioBufferList
+        )
+
+        for index in 0..<min(sourceList.count, loopList.count) {
+            guard let sourceData = sourceList[index].mData,
+                  let loopData = loopList[index].mData else {
+                continue
+            }
+
+            let sourceByteCount = Int(sourceList[index].mDataByteSize)
+            let loopByteCount = Int(loopList[index].mDataByteSize)
+
+            loopData.copyMemory(
+                from: sourceData,
+                byteCount: sourceByteCount
+            )
+
+            if loopByteCount > sourceByteCount {
+                loopData
+                    .advanced(by: sourceByteCount)
+                    .initializeMemory(
+                        as: UInt8.self,
+                        repeating: 0,
+                        count: loopByteCount - sourceByteCount
+                    )
+            }
+        }
+
+        return loopBuffer
+    }
+
+    private func loadBuffer(for track: BackgroundMusicTrack) -> AVAudioPCMBuffer? {
+        if let audioBuffer = audioBuffers[track] {
+            return audioBuffer
+        }
+
+        guard let asset = NSDataAsset(name: track.rawValue) else {
+            print("BGMアセットが見つかりません: \(track.rawValue)")
+            return nil
+        }
+
+        do {
+            let fileURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(track.rawValue).wav")
+
+            try asset.data.write(to: fileURL)
+
+            let file = try AVAudioFile(forReading: fileURL)
+            let frameCapacity = AVAudioFrameCount(file.length)
+
+            guard let buffer = AVAudioPCMBuffer(
+                pcmFormat: file.processingFormat,
+                frameCapacity: frameCapacity
+            ) else {
+                print("BGMバッファを作成できません: \(track.rawValue)")
+                return nil
+            }
+
+            try file.read(into: buffer)
+            audioBuffers[track] = buffer
+            return buffer
+
+        } catch {
+            print("BGMの読み込みに失敗: \(error)")
+            return nil
+        }
+    }
+}
+
 struct ContentView: View {
 
     @State private var gameState: GameState = .title
     @State private var finalScore = 0
     @State private var highScore = 0
+    @State private var backgroundMusic = BackgroundMusicPlayer()
 
     var body: some View {
 
@@ -19,19 +209,32 @@ struct ContentView: View {
 
         case .title:
             TitleView(highScore: highScore) {
+                backgroundMusic.play(.title)
                 gameState = .game
+            }
+            .onAppear {
+                backgroundMusic.play(.title)
             }
             
         case .game:
             GameView(highScore: highScore) { score in
                 finalScore = score
+                backgroundMusic.stop()
+                backgroundMusic.play(.result)
                 gameState = .result
+            }
+            .onAppear {
+                backgroundMusic.play(.game)
             }
 
         case .result:
             ResultView(score: finalScore, highScore: highScore) {
                 highScore = max(highScore, finalScore)
+                backgroundMusic.play(.title)
                 gameState = .title
+            }
+            .onAppear {
+                backgroundMusic.play(.result)
             }
         }
     }
@@ -106,6 +309,7 @@ struct GameView: View {
 
     @State private var audioEngine: AVAudioEngine?
     @State private var audioPlayerNode: AVAudioPlayerNode?
+    @State private var audioGainUnit: AVAudioUnitEQ?
     @State private var audioFile: AVAudioFile?
     
     private let moleSize: CGFloat = 80
@@ -249,10 +453,18 @@ struct GameView: View {
             let file = try AVAudioFile(forReading: fileURL)
             let engine = AVAudioEngine()
             let playerNode = AVAudioPlayerNode()
+            let gainUnit = AVAudioUnitEQ(numberOfBands: 1)
+            gainUnit.globalGain = 6.0
 
             engine.attach(playerNode)
+            engine.attach(gainUnit)
             engine.connect(
                 playerNode,
+                to: gainUnit,
+                format: file.processingFormat
+            )
+            engine.connect(
+                gainUnit,
                 to: engine.mainMixerNode,
                 format: file.processingFormat
             )
@@ -262,6 +474,7 @@ struct GameView: View {
             audioFile = file
             audioEngine = engine
             audioPlayerNode = playerNode
+            audioGainUnit = gainUnit
 
             print("効果音の準備完了")
 
