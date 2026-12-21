@@ -59,6 +59,7 @@ struct GameView: View {
 
     @State private var moleX: CGFloat = 100
     @State private var moleY: CGFloat = 100
+    @State private var isMoleVisible = false
 
     @State private var audioEngine: AVAudioEngine?
     @State private var audioPlayerNode: AVAudioPlayerNode?
@@ -81,29 +82,40 @@ struct GameView: View {
 
             GeometryReader { geometry in
 
-                Circle()
-                    .fill(Color.red)
-                    .frame(
-                        width: moleSize,
-                        height: moleSize
-                    )
-                    .position(
-                        x: moleX,
-                        y: moleY
-                    )
-                    .onTapGesture {
+                ZStack {
+                    if isMoleVisible {
+                        Circle()
+                            .fill(Color.red)
+                            .frame(
+                                width: moleSize,
+                                height: moleSize
+                            )
+                            .position(
+                                x: moleX,
+                                y: moleY
+                            )
+                            .transition(.scale.combined(with: .opacity))
+                            .onTapGesture {
 
-                        score += 1
+                                score += 1
 
-                        playHitSound()
-                        
-                        moveMole(in: geometry.size)
+                                playHitSound()
+
+                                withAnimation(.easeOut(duration: 0.15)) {
+                                    isMoleVisible = false
+                                }
+                            }
                     }
+                }
+                .task {
+                    await startMoleLoop(in: geometry.size)
+                }
             }
             .background(Color.green.opacity(0.2))
         }
         .onAppear {
             remainingTime = 60
+            isMoleVisible = false
             prepareHitSound()
         }
         .task {
@@ -123,6 +135,38 @@ struct GameView: View {
         }
 
         onGameFinished()
+    }
+
+    private func startMoleLoop(in size: CGSize) async {
+        while !Task.isCancelled && remainingTime > 0 {
+            do {
+                let spawnDelay = Double.random(in: 1.0...2.0)
+                try await Task.sleep(for: .seconds(spawnDelay))
+            } catch {
+                return
+            }
+
+            guard remainingTime > 0 else {
+                return
+            }
+
+            moveMole(in: size)
+
+            withAnimation(.easeIn(duration: 0.15)) {
+                isMoleVisible = true
+            }
+
+            do {
+                let displayDuration = Double.random(in: 0.7...1.0)
+                try await Task.sleep(for: .seconds(displayDuration))
+            } catch {
+                return
+            }
+
+            withAnimation(.easeOut(duration: 0.15)) {
+                isMoleVisible = false
+            }
+        }
     }
 
     private func moveMole(in size: CGSize) {
