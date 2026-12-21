@@ -3,13 +3,69 @@ import AVFoundation
 
 enum GameState {
     case title
-    case game
+    case normalGame
+    case bossGame
     case result
+}
+
+enum GamePhase {
+    case normal
+    case boss
+
+    var duration: Int {
+        switch self {
+        case .normal:
+            return GameParameters.normalGameDuration
+        case .boss:
+            return GameParameters.bossGameDuration
+        }
+    }
+
+    var scorePerHit: Int {
+        switch self {
+        case .normal:
+            return 1
+        case .boss:
+            return GameParameters.bossScorePerHit
+        }
+    }
+
+    var spawnDelayRange: ClosedRange<Double> {
+        switch self {
+        case .normal:
+            return GameParameters.normalSpawnDelayRange
+        case .boss:
+            let range = GameParameters.normalSpawnDelayRange
+            let multiplier = GameParameters.bossMoleSpeedMultiplier
+            return (range.lowerBound / multiplier)...(range.upperBound / multiplier)
+        }
+    }
+
+    var displayDurationRange: ClosedRange<Double> {
+        switch self {
+        case .normal:
+            return GameParameters.normalDisplayDurationRange
+        case .boss:
+            let range = GameParameters.normalDisplayDurationRange
+            let multiplier = GameParameters.bossMoleSpeedMultiplier
+            return (range.lowerBound / multiplier)...(range.upperBound / multiplier)
+        }
+    }
+
+    var backgroundColor: Color {
+        switch self {
+        case .normal:
+            return .white
+        case .boss:
+            return Color.pink.opacity(0.15)
+        }
+    }
 }
 
 enum BackgroundMusicTrack: String {
     case title = "Renkan_Title_trimmed"
     case game = "Renkan_Game_trimmed"
+    case boss = "Renkan_Boss_trimmed"
     case result = "Renkan_Result"
 
     var loopSilenceDuration: TimeInterval {
@@ -18,6 +74,8 @@ enum BackgroundMusicTrack: String {
             return GameParameters.titleBgmSilenceDuration
         case .game:
             return GameParameters.gameBgmSilenceDuration
+        case .boss:
+            return GameParameters.bossBgmSilenceDuration
         case .result:
             return GameParameters.resultBgmSilenceDuration
         }
@@ -52,7 +110,7 @@ final class BackgroundMusicPlayer {
         }
 
         let playbackBuffer: AVAudioPCMBuffer
-        if track == .title || track == .game {
+        if track != .result {
             guard let loopBuffer = makeLoopBuffer(
                 from: buffer,
                 silenceDuration: track.loopSilenceDuration
@@ -210,17 +268,32 @@ struct ContentView: View {
         case .title:
             TitleView(highScore: highScore) {
                 backgroundMusic.play(.title)
-                gameState = .game
+                gameState = .normalGame
             }
             .onAppear {
                 backgroundMusic.play(.title)
             }
             
-        case .game:
+        case .normalGame:
             GameView(
                 highScore: highScore,
+                phase: .normal,
+                initialScore: 0,
                 onGameStarted: {
                     backgroundMusic.play(.game)
+                }
+            ) { score in
+                finalScore = score
+                gameState = .bossGame
+            }
+
+        case .bossGame:
+            GameView(
+                highScore: highScore,
+                phase: .boss,
+                initialScore: finalScore,
+                onGameStarted: {
+                    backgroundMusic.play(.boss)
                 }
             ) { score in
                 finalScore = score
@@ -300,11 +373,13 @@ struct ResultView: View {
 struct GameView: View {
 
     let highScore: Int
+    let phase: GamePhase
+    let initialScore: Int
     let onGameStarted: () -> Void
     let onGameFinished: (Int) -> Void
 
     @State private var score = 0
-    @State private var remainingTime = GameParameters.gameDuration
+    @State private var remainingTime = GameParameters.normalGameDuration
 
     @State private var moleX: CGFloat = 100
     @State private var moleY: CGFloat = 100
@@ -356,11 +431,11 @@ struct GameView: View {
                             .transition(.scale.combined(with: .opacity))
                             .onTapGesture {
 
-                                score += 1
+                                score += phase.scorePerHit
 
                                 playHitSound()
 
-                                isMoleVisible = false
+                                hideMoleImmediately()
                             }
                     }
                 }
@@ -370,9 +445,10 @@ struct GameView: View {
             }
             .background(Color.green.opacity(0.2))
         }
+        .background(phase.backgroundColor.ignoresSafeArea())
         .onAppear {
-            score = 0
-            remainingTime = GameParameters.gameDuration
+            score = initialScore
+            remainingTime = phase.duration
             isMoleVisible = false
             prepareHitSound()
         }
@@ -400,7 +476,7 @@ struct GameView: View {
     private func startMoleLoop(in size: CGSize) async {
         while !Task.isCancelled && remainingTime > 0 {
             do {
-                let spawnDelay = Double.random(in: 1.0...2.0)
+                let spawnDelay = Double.random(in: phase.spawnDelayRange)
                 try await Task.sleep(for: .seconds(spawnDelay))
             } catch {
                 return
@@ -417,7 +493,7 @@ struct GameView: View {
             }
 
             do {
-                let displayDuration = Double.random(in: 0.7...1.0)
+                let displayDuration = Double.random(in: phase.displayDurationRange)
                 try await Task.sleep(for: .seconds(displayDuration))
             } catch {
                 return
@@ -426,6 +502,15 @@ struct GameView: View {
             withAnimation(.easeOut(duration: 0.15)) {
                 isMoleVisible = false
             }
+        }
+    }
+
+    private func hideMoleImmediately() {
+        var transaction = Transaction()
+        transaction.animation = nil
+
+        withTransaction(transaction) {
+            isMoleVisible = false
         }
     }
 
